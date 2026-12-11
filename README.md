@@ -36,7 +36,7 @@ Every push to `main` builds the site and publishes it to GitHub Pages
 
 ## Admin dashboard and email updates
 
-- **Admin dashboard:** open `#/admin` on the site (e.g. `…/jaap-counter/#/admin`).
+- **Admin dashboard:** open `#/admin` on the site (`https://sfussa.github.io/jaap-counter/#/admin`).
   It isn't linked from the counter page. Admins sign
   in with Google to set the goal, correct the Universal count or anyone's jaaps
   (Edit in the full leaderboard), merge duplicate people (Merge), delete people (Delete), and manage the

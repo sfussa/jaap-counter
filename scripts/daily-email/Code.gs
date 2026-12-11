@@ -21,7 +21,7 @@
 
 const CONFIG = {
   firebaseUrl: "https://jaap-program-default-rtdb.firebaseio.com",
-  siteUrl: "https://jsdhillon8.github.io/jaap-counter/",
+  siteUrl: "https://sfussa.github.io/jaap-counter/",
   timeZone: "America/Vancouver",
   sendHour: 6, // 6 am in timeZone (Google runs it some time within that hour)
   topCount: 10, // admin email: most jaaps since last report
