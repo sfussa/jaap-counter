@@ -9,6 +9,25 @@ import { FullPaath, NowReciting } from "./PaathReader.tsx";
 const DEFAULT_AUDIO_URL = `${import.meta.env.BASE_URL}audio/chaupai-sahib.m4a`;
 const DEFAULT_AUDIO_TITLE = "Chaupai Sahib · Gursevak Daasre";
 
+/** Shown by the phone's lock screen and Control Center player. */
+const MEDIA_ARTWORK: MediaImage[] = [
+  { src: `${import.meta.env.BASE_URL}media-artwork.png`, sizes: "512x512", type: "image/png" },
+];
+
+/** Lock-screen controls that would let a pass be skipped through. */
+const SKIP_ACTIONS: MediaSessionAction[] = ["seekbackward", "seekforward", "seekto", "previoustrack", "nexttrack"];
+
+/** A forward jump bigger than this, that the app didn't make, is undone. */
+const MAX_FORWARD_JUMP = 3;
+
+const setMediaAction = (action: MediaSessionAction, handler: MediaSessionActionHandler | null) => {
+  try {
+    navigator.mediaSession.setActionHandler(action, handler);
+  } catch {
+    // Browsers throw for actions they don't support.
+  }
+};
+
 const formatTime = (seconds: number): string => {
   if (!Number.isFinite(seconds) || seconds < 0) return "0:00";
   const m = Math.floor(seconds / 60);
@@ -28,6 +47,8 @@ const formatTime = (seconds: number): string => {
  * Double-fire safeguard: a pass is "armed" when playback starts (`playing`)
  * and disarmed the moment it is counted, so one pass can count at most once.
  * The progress bar is display-only, so a pass can't be skipped to the end.
+ * The lock-screen player gets play/pause only, and any forward jump made from
+ * outside the app (a skip or scrub the phone still offers) is undone.
  */
 export default function AudioPlayer({ onLoopComplete }: { onLoopComplete: () => void }) {
   const audioRef = useRef<HTMLAudioElement>(null);
@@ -35,6 +56,8 @@ export default function AudioPlayer({ onLoopComplete }: { onLoopComplete: () => 
   const armedRef = useRef(false);
   const loopRef = useRef(true);
   const onLoopCompleteRef = useRef(onLoopComplete);
+  /** Where playback had got to before any seek: the furthest a seek may go. */
+  const lastTimeRef = useRef(0);
 
   const [src, setSrc] = useState(DEFAULT_AUDIO_URL);
   const [fileName, setFileName] = useState(
@@ -86,6 +109,35 @@ export default function AudioPlayer({ onLoopComplete }: { onLoopComplete: () => 
     }
   }, []);
 
+  // Lock screen / Control Center: play and pause only, no skipping.
+  useEffect(() => {
+    if (!("mediaSession" in navigator)) return;
+    setMediaAction("play", () => void play());
+    setMediaAction("pause", () => audioRef.current?.pause());
+    for (const action of SKIP_ACTIONS) setMediaAction(action, null);
+    return () => {
+      setMediaAction("play", null);
+      setMediaAction("pause", null);
+    };
+  }, [play]);
+
+  // What the lock screen shows: the recording's name and the logo on dark.
+  useEffect(() => {
+    if (!("mediaSession" in navigator) || typeof MediaMetadata === "undefined") return;
+    const [title, artist] = src === DEFAULT_AUDIO_URL ? DEFAULT_AUDIO_TITLE.split(" · ") : [fileName, ""];
+    navigator.mediaSession.metadata = new MediaMetadata({
+      title: title || "Jaap audio",
+      artist: artist || "Jaap Counter",
+      album: "Jaap Counter",
+      artwork: MEDIA_ARTWORK,
+    });
+  }, [src, fileName]);
+
+  useEffect(() => {
+    if (!("mediaSession" in navigator)) return;
+    navigator.mediaSession.playbackState = isPlaying ? "playing" : "paused";
+  }, [isPlaying]);
+
   const togglePlay = () => {
     const audio = audioRef.current;
     if (!audio) return;
@@ -99,6 +151,7 @@ export default function AudioPlayer({ onLoopComplete }: { onLoopComplete: () => 
     if (objectUrlRef.current) URL.revokeObjectURL(objectUrlRef.current);
     objectUrlRef.current = objectUrl;
     armedRef.current = false;
+    lastTimeRef.current = 0;
 
     // Changing `src` makes the browser drop the queued `pause` event,
     // so reset the playing state here instead of waiting for it.
@@ -153,6 +206,21 @@ export default function AudioPlayer({ onLoopComplete }: { onLoopComplete: () => 
     }
   };
 
+  // timeupdate keeps firing with the screen locked, unlike the frame loop above.
+  const handleTimeUpdate = () => {
+    const audio = audioRef.current;
+    if (audio && !audio.seeking) lastTimeRef.current = audio.currentTime;
+  };
+
+  // The app itself only ever seeks back to the start, so a big jump forward
+  // came from outside (a lock-screen skip or scrub): put it back.
+  const handleSeeking = () => {
+    const audio = audioRef.current;
+    if (audio && audio.currentTime > lastTimeRef.current + MAX_FORWARD_JUMP) {
+      audio.currentTime = lastTimeRef.current;
+    }
+  };
+
   const handleLoadedMetadata = () => {
     setDuration(audioRef.current?.duration ?? 0);
   };
@@ -196,6 +264,8 @@ export default function AudioPlayer({ onLoopComplete }: { onLoopComplete: () => 
         onPlaying={handlePlaying}
         onPause={handlePause}
         onEnded={handleEnded}
+        onTimeUpdate={handleTimeUpdate}
+        onSeeking={handleSeeking}
         onLoadedMetadata={handleLoadedMetadata}
         onDurationChange={handleLoadedMetadata}
         onError={handleError}
