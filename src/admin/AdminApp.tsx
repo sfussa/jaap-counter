@@ -1023,8 +1023,14 @@ function GoogleButton({ theme, onError }: { theme: Theme; onError: (text: string
   }, [theme]);
 
   return (
-    <div className="mt-4">
-      <div ref={holder} className={busy ? "pointer-events-none opacity-60" : ""} />
+    <div className="mt-4 text-center">
+      {/* colorScheme "light": in dark mode the browser otherwise paints Google's iframe with an opaque white box.
+          scale-110: "large" is the biggest size Google offers, so it's scaled up; my-2 makes room for the extra height. */}
+      <div
+        ref={holder}
+        style={{ colorScheme: "light" }}
+        className={`mx-auto my-2 w-fit scale-110 ${busy ? "pointer-events-none opacity-60" : ""}`}
+      />
       {!ready && <p className="text-sm text-stone-500 dark:text-stone-400">Loading Google sign-in…</p>}
       {busy && <p className="mt-2 text-sm text-stone-500 dark:text-stone-400">Signing in…</p>}
     </div>
@@ -1110,6 +1116,16 @@ function Dashboard({ user }: { user: User }) {
         <span className="shrink-0 font-medium text-amber-700 dark:text-amber-400">
           Open ↗<span className="sr-only"> (opens in a new tab)</span>
         </span>
+      </a>
+      <a
+        href="#/admin/timing"
+        className="flex items-center justify-between gap-3 rounded-2xl bg-white px-4 py-3 text-sm shadow-sm transition-colors hover:bg-amber-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400 dark:bg-stone-900 dark:hover:bg-stone-800"
+      >
+        <span>
+          <span className="block font-semibold text-stone-800 dark:text-stone-100">Paath timing</span>
+          <span className="block text-xs text-stone-500 dark:text-stone-400">Time the read-along text to the recording</span>
+        </span>
+        <span className="shrink-0 font-medium text-amber-700 dark:text-amber-400">Open →</span>
       </a>
       <Overview total={total.value} users={users.value} subscriptions={subscriptions.value} />
       <TotalCard total={total.value} users={users.value} />

@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type ChangeEvent } from "react";
+import { PAATH_IS_TIMED, useReaderSettings } from "../paath/readAlong.ts";
+import { FullPaath, NowReciting } from "./PaathReader.tsx";
 
 /**
  * Clip loaded on start (served from /public). Set to "" to start with the
@@ -44,6 +46,8 @@ export default function AudioPlayer({ onLoopComplete }: { onLoopComplete: () => 
   const [duration, setDuration] = useState(0);
   const [loopsCompleted, setLoopsCompleted] = useState(0);
   const [error, setError] = useState("");
+  const [readerOpen, setReaderOpen] = useState(false);
+  const [readerSettings, updateReaderSettings] = useReaderSettings();
 
   useEffect(() => {
     onLoopCompleteRef.current = onLoopComplete;
@@ -162,6 +166,8 @@ export default function AudioPlayer({ onLoopComplete }: { onLoopComplete: () => 
 
   const hasAudio = Boolean(src);
   const progress = duration > 0 ? Math.min(currentTime / duration, 1) : 0;
+  // The read-along text is timed to the default recording only.
+  const readAlong = PAATH_IS_TIMED && src === DEFAULT_AUDIO_URL;
 
   return (
     <section
@@ -224,6 +230,30 @@ export default function AudioPlayer({ onLoopComplete }: { onLoopComplete: () => 
           </button>
         )}
       </div>
+
+      {/* Read along */}
+      {readAlong && <NowReciting time={currentTime} settings={readerSettings} />}
+      <button
+        type="button"
+        onClick={() => setReaderOpen(true)}
+        className="flex items-center justify-center gap-2 self-center rounded-full border border-amber-200 px-4 py-1.5 text-sm font-medium text-amber-700 transition-colors hover:bg-amber-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400 dark:border-amber-800/60 dark:text-amber-400 dark:hover:bg-amber-900/30"
+      >
+        <ExpandIcon />
+        Full paath
+      </button>
+      <FullPaath
+        open={readerOpen}
+        onClose={() => setReaderOpen(false)}
+        timed={readAlong}
+        time={currentTime}
+        duration={duration}
+        isPlaying={isPlaying}
+        onTogglePlay={togglePlay}
+        canPlay={hasAudio}
+        loopsCompleted={loopsCompleted}
+        settings={readerSettings}
+        onSettingsChange={updateReaderSettings}
+      />
 
       {/* Transport */}
       <div className="flex items-center gap-4">
@@ -295,6 +325,14 @@ function LoopSwitch({ checked, onChange }: { checked: boolean; onChange: (checke
         />
       </button>
     </div>
+  );
+}
+
+function ExpandIcon() {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" className="size-4">
+      <path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7" />
+    </svg>
   );
 }
 

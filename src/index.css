@@ -4,6 +4,29 @@
    index.html, and by the theme switch). */
 @custom-variant dark (&:where(.dark, .dark *));
 
+/* Main text font (SIL Open Font License, see assets/fonts/GlacialIndifference-OFL.txt).
+   It ships in two weights: Regular covers normal/medium, Bold covers semibold/bold. */
+@font-face {
+  font-family: "Glacial Indifference";
+  src: url("./assets/fonts/GlacialIndifference-Regular.otf") format("opentype");
+  font-weight: 100 500;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Glacial Indifference";
+  src: url("./assets/fonts/GlacialIndifference-Bold.otf") format("opentype");
+  font-weight: 600 900;
+  font-display: swap;
+}
+
+@theme {
+  --font-sans: "Glacial Indifference", ui-sans-serif, system-ui, sans-serif;
+  /* Gurbani text (font-gurmukhi): bundled Noto Sans Gurmukhi (OFL, from
+     @fontsource-variable, imported in main.tsx), then the system's own. */
+  --font-gurmukhi: "Noto Sans Gurmukhi Variable", "Noto Sans Gurmukhi", "Gurmukhi Sangam MN", "Gurmukhi MN", "Nirmala UI", "Raavi", sans-serif;
+}
+
 :root {
   color-scheme: light;
 }

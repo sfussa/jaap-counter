@@ -5,22 +5,26 @@ import App from './App.tsx'
 // loaded only when opened, so the counter page doesn't download Firebase Auth.
 // Access is enforced by the database rules, not by keeping the URL quiet.
 const AdminApp = lazy(() => import('./admin/AdminApp.tsx'))
+// The paath timing tool writes nothing to the database, so it needs no sign-in.
+const TimingTool = lazy(() => import('./admin/TimingTool.tsx'))
 
-const isAdminRoute = () => /^#\/admin\/?$/.test(window.location.hash)
+type Route = 'counter' | 'admin' | 'timing'
+
+const currentRoute = (): Route => {
+  const hash = window.location.hash
+  if (/^#\/admin\/timing\/?$/.test(hash)) return 'timing'
+  if (/^#\/admin\/?$/.test(hash)) return 'admin'
+  return 'counter'
+}
 
 function subscribeToHash(onChange: () => void) {
   window.addEventListener('hashchange', onChange)
   return () => window.removeEventListener('hashchange', onChange)
 }
 
-/** Shows the counter, or the admin dashboard at #/admin. */
+/** Shows the counter, the admin dashboard at #/admin, or the timing tool at #/admin/timing. */
 export default function Root() {
-  const showAdmin = useSyncExternalStore(subscribeToHash, isAdminRoute)
-  return showAdmin ? (
-    <Suspense fallback={null}>
-      <AdminApp />
-    </Suspense>
-  ) : (
-    <App />
-  )
+  const route = useSyncExternalStore(subscribeToHash, currentRoute)
+  if (route === 'counter') return <App />
+  return <Suspense fallback={null}>{route === 'admin' ? <AdminApp /> : <TimingTool />}</Suspense>
 }
