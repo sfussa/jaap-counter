@@ -56,6 +56,11 @@ export function NowReciting({ time, settings }: NowRecitingProps) {
         >
           {line.gurmukhi}
         </p>
+        {settings.pronunciation && line.pronunciation && (
+          <p lang="pa" className="font-gurmukhi text-sm font-medium text-orange-700 dark:text-yellow-300">
+            {line.pronunciation}
+          </p>
+        )}
         {settings.transliteration && (
           <p className="text-sm text-amber-800/80 dark:text-amber-200/70">{line.transliteration}</p>
         )}
@@ -326,6 +331,11 @@ function LineRow({ line, isActive, settings, rowRef }: LineRowProps) {
       >
         {line.gurmukhi}
       </p>
+      {settings.pronunciation && line.pronunciation && (
+        <p lang="pa" className={`${SUB_SIZE[settings.size]} font-gurmukhi font-medium text-orange-700 dark:text-yellow-300`}>
+          {line.pronunciation}
+        </p>
+      )}
       {settings.transliteration && (
         <p className={`${SUB_SIZE[settings.size]} text-amber-800/80 dark:text-amber-200/70`}>{line.transliteration}</p>
       )}
@@ -349,6 +359,11 @@ const SIZES: { value: TextSize; label: string }[] = [
 function SettingsPanel({ id, settings, onChange }: SettingsPanelProps) {
   return (
     <div id={id} className="mx-auto flex w-full max-w-2xl flex-col gap-3 px-4 pb-4">
+      <Switch
+        label="Pronunciation notes"
+        checked={settings.pronunciation}
+        onChange={(pronunciation) => onChange({ pronunciation })}
+      />
       <Switch
         label="Transliteration"
         checked={settings.transliteration}

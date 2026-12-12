@@ -29,10 +29,10 @@ export function activeLineAt(time: number): number {
 /* --- display settings -------------------------------------------- */
 
 export type TextSize = "md" | "lg" | "xl";
-export type ReaderSettings = { transliteration: boolean; english: boolean; size: TextSize };
+export type ReaderSettings = { pronunciation: boolean; transliteration: boolean; english: boolean; size: TextSize };
 
 const SETTINGS_KEY = "paath-reader-settings";
-const DEFAULT_SETTINGS: ReaderSettings = { transliteration: true, english: false, size: "lg" };
+const DEFAULT_SETTINGS: ReaderSettings = { pronunciation: false, transliteration: true, english: false, size: "lg" };
 
 function loadSettings(): ReaderSettings {
   try {
