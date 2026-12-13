@@ -26,6 +26,24 @@ export function activeLineAt(time: number): number {
   return found;
 }
 
+/** Past this far into a line, "previous line" restarts it instead of going back one. */
+const RESTART_LINE_AFTER = 2;
+
+/**
+ * Where "previous line" should go from `time`: the start of the current line,
+ * or of the one before if the current one has only just begun. Like a music
+ * player's back button. Untimed: the start of the recording.
+ */
+export function previousLineStart(time: number): number {
+  const timings = CHAUPAI_SAHIB_TIMINGS;
+  if (!PAATH_IS_TIMED || !timings) return 0;
+  const { starts } = timings;
+  const i = activeLineAt(time);
+  if (i === -1) return time >= timings.end ? starts[starts.length - 1] : 0;
+  if (time - starts[i] > RESTART_LINE_AFTER) return starts[i];
+  return i > 0 ? starts[i - 1] : 0;
+}
+
 /* --- display settings -------------------------------------------- */
 
 export type TextSize = "md" | "lg" | "xl";

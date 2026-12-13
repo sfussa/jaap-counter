@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type ChangeEvent } from "react";
-import { PAATH_IS_TIMED, useReaderSettings } from "../paath/readAlong.ts";
-import { FullPaath, NowReciting } from "./PaathReader.tsx";
+import { PAATH_IS_TIMED, previousLineStart, useReaderSettings } from "../paath/readAlong.ts";
+import { FullPaath, NowReciting, SeekBackButtons } from "./PaathReader.tsx";
 
 /**
  * Clip loaded on start (served from /public). Set to "" to start with the
@@ -15,10 +15,22 @@ const MEDIA_ARTWORK: MediaImage[] = [
 ];
 
 /** Lock-screen controls that would let a pass be skipped through. */
-const SKIP_ACTIONS: MediaSessionAction[] = ["seekbackward", "seekforward", "seekto", "previoustrack", "nexttrack"];
+const SKIP_ACTIONS: MediaSessionAction[] = ["seekforward", "seekto", "nexttrack"];
 
 /** A forward jump bigger than this, that the app didn't make, is undone. */
 const MAX_FORWARD_JUMP = 3;
+
+/** How far the rewind button goes back, in seconds. */
+const REWIND_SECONDS = 10;
+
+/** A pass is armed only if playback starts this close to the beginning. */
+const PASS_START_WINDOW = 1;
+
+/**
+ * Loop plays at most this many passes in a row; then it stops until the
+ * person presses play again, so the count can't run on unattended.
+ */
+const MAX_AUTO_LOOPS = 8;
 
 const setMediaAction = (action: MediaSessionAction, handler: MediaSessionActionHandler | null) => {
   try {
@@ -44,11 +56,15 @@ const formatTime = (seconds: number): string => {
  * wrap is guesswork at ~4 timeupdates/second. Instead we play the clip once,
  * and on `ended` we count it and (if Loop is on) restart it ourselves.
  *
- * Double-fire safeguard: a pass is "armed" when playback starts (`playing`)
- * and disarmed the moment it is counted, so one pass can count at most once.
- * The progress bar is display-only, so a pass can't be skipped to the end.
- * The lock-screen player gets play/pause only, and any forward jump made from
- * outside the app (a skip or scrub the phone still offers) is undone.
+ * Double-fire safeguard: a pass is "armed" when playback starts from the
+ * beginning (`playing` near 0:00) and disarmed the moment it is counted, so
+ * one pass can count at most once, and playing just the tail of a finished
+ * pass (after rewinding from the end) counts nothing.
+ * Seeking only goes back: the app offers rewind and previous-line, the
+ * progress bar is display-only, the lock screen gets play/pause/back only,
+ * and any forward jump made from outside the app (a skip or scrub the phone
+ * still offers) is undone.
+ * Loop stops after MAX_AUTO_LOOPS passes until play is pressed again.
  */
 export default function AudioPlayer({ onLoopComplete }: { onLoopComplete: () => void }) {
   const audioRef = useRef<HTMLAudioElement>(null);
@@ -58,6 +74,8 @@ export default function AudioPlayer({ onLoopComplete }: { onLoopComplete: () => 
   const onLoopCompleteRef = useRef(onLoopComplete);
   /** Where playback had got to before any seek: the furthest a seek may go. */
   const lastTimeRef = useRef(0);
+  /** Passes finished since the person last pressed play. */
+  const passesSincePlayRef = useRef(0);
 
   const [src, setSrc] = useState(DEFAULT_AUDIO_URL);
   const [fileName, setFileName] = useState(
@@ -69,6 +87,7 @@ export default function AudioPlayer({ onLoopComplete }: { onLoopComplete: () => 
   const [duration, setDuration] = useState(0);
   const [loopsCompleted, setLoopsCompleted] = useState(0);
   const [error, setError] = useState("");
+  const [capReached, setCapReached] = useState(false);
   const [readerOpen, setReaderOpen] = useState(false);
   const [readerSettings, updateReaderSettings] = useReaderSettings();
 
@@ -109,17 +128,52 @@ export default function AudioPlayer({ onLoopComplete }: { onLoopComplete: () => 
     }
   }, []);
 
+  /** Jump back to `time` (never forward). Works paused or playing. */
+  const seekBackTo = useCallback((time: number) => {
+    const audio = audioRef.current;
+    if (!audio || !audio.src) return;
+    const target = Math.max(0, Math.min(time, audio.currentTime));
+    audio.currentTime = target;
+    lastTimeRef.current = target;
+    setCurrentTime(target);
+  }, []);
+
+  const rewind = useCallback(() => {
+    seekBackTo((audioRef.current?.currentTime ?? 0) - REWIND_SECONDS);
+  }, [seekBackTo]);
+
+  /** Read-along recording: back to this line's start (or the one before). Otherwise: the start. */
+  const previousLine = useCallback(() => {
+    const audio = audioRef.current;
+    if (!audio) return;
+    const timed = PAATH_IS_TIMED && src === DEFAULT_AUDIO_URL;
+    seekBackTo(timed ? previousLineStart(audio.currentTime) : 0);
+  }, [seekBackTo, src]);
+
+  /** Play pressed by the person (not an auto-restart): starts a new run of loops. */
+  const userPlay = useCallback(() => {
+    passesSincePlayRef.current = 0;
+    setCapReached(false);
+    return play();
+  }, [play]);
+
   // Lock screen / Control Center: play and pause only, no skipping.
   useEffect(() => {
     if (!("mediaSession" in navigator)) return;
-    setMediaAction("play", () => void play());
+    setMediaAction("play", () => void userPlay());
     setMediaAction("pause", () => audioRef.current?.pause());
+    setMediaAction("seekbackward", (details) =>
+      seekBackTo((audioRef.current?.currentTime ?? 0) - (details.seekOffset ?? REWIND_SECONDS)),
+    );
+    setMediaAction("previoustrack", previousLine);
     for (const action of SKIP_ACTIONS) setMediaAction(action, null);
     return () => {
       setMediaAction("play", null);
       setMediaAction("pause", null);
+      setMediaAction("seekbackward", null);
+      setMediaAction("previoustrack", null);
     };
-  }, [play]);
+  }, [userPlay, seekBackTo, previousLine]);
 
   // What the lock screen shows: the recording's name and the logo on dark.
   useEffect(() => {
@@ -141,7 +195,7 @@ export default function AudioPlayer({ onLoopComplete }: { onLoopComplete: () => 
   const togglePlay = () => {
     const audio = audioRef.current;
     if (!audio) return;
-    if (audio.paused) play();
+    if (audio.paused) userPlay();
     else audio.pause();
   };
 
@@ -152,6 +206,8 @@ export default function AudioPlayer({ onLoopComplete }: { onLoopComplete: () => 
     objectUrlRef.current = objectUrl;
     armedRef.current = false;
     lastTimeRef.current = 0;
+    passesSincePlayRef.current = 0;
+    setCapReached(false);
 
     // Changing `src` makes the browser drop the queued `pause` event,
     // so reset the playing state here instead of waiting for it.
@@ -178,7 +234,9 @@ export default function AudioPlayer({ onLoopComplete }: { onLoopComplete: () => 
   /* --- <audio> events -------------------------------------------- */
 
   const handlePlaying = () => {
-    armedRef.current = true;
+    // Arm only at the start of a pass. Resuming mid-pass keeps it armed
+    // (pause doesn't disarm); resuming after the pass was counted doesn't re-arm.
+    if ((audioRef.current?.currentTime ?? 0) < PASS_START_WINDOW) armedRef.current = true;
     setIsPlaying(true);
   };
 
@@ -196,8 +254,12 @@ export default function AudioPlayer({ onLoopComplete }: { onLoopComplete: () => 
       setLoopsCompleted((n) => n + 1);
       onLoopCompleteRef.current?.();
     }
+    passesSincePlayRef.current += 1;
 
-    if (loopRef.current) {
+    const capped = passesSincePlayRef.current >= MAX_AUTO_LOOPS;
+    if (loopRef.current && capped) setCapReached(true);
+
+    if (loopRef.current && !capped) {
       audio.currentTime = 0;
       play();
     } else {
@@ -212,8 +274,8 @@ export default function AudioPlayer({ onLoopComplete }: { onLoopComplete: () => 
     if (audio && !audio.seeking) lastTimeRef.current = audio.currentTime;
   };
 
-  // The app itself only ever seeks back to the start, so a big jump forward
-  // came from outside (a lock-screen skip or scrub): put it back.
+  // The app itself only ever seeks backwards, so a big jump forward came
+  // from outside (a lock-screen skip or scrub): put it back.
   const handleSeeking = () => {
     const audio = audioRef.current;
     if (audio && audio.currentTime > lastTimeRef.current + MAX_FORWARD_JUMP) {
@@ -319,6 +381,8 @@ export default function AudioPlayer({ onLoopComplete }: { onLoopComplete: () => 
         duration={duration}
         isPlaying={isPlaying}
         onTogglePlay={togglePlay}
+        onRewind={rewind}
+        onPreviousLine={previousLine}
         canPlay={hasAudio}
         loopsCompleted={loopsCompleted}
         settings={readerSettings}
@@ -326,7 +390,8 @@ export default function AudioPlayer({ onLoopComplete }: { onLoopComplete: () => 
       />
 
       {/* Transport */}
-      <div className="flex items-center gap-4">
+      <div className="flex items-center gap-3">
+        <SeekBackButtons onPreviousLine={previousLine} onRewind={rewind} timed={readAlong} disabled={!hasAudio} />
         <button
           type="button"
           onClick={togglePlay}
@@ -360,6 +425,12 @@ export default function AudioPlayer({ onLoopComplete }: { onLoopComplete: () => 
 
       <LoopSwitch checked={loopOn} onChange={setLoopOn} />
 
+      {capReached && (
+        <p role="status" className="text-sm text-amber-800 dark:text-amber-300">
+          Paused after {MAX_AUTO_LOOPS} loops. Press play to keep going.
+        </p>
+      )}
+
       {error && (
         <p role="alert" className="text-sm text-red-700 dark:text-red-400">
           {error}
@@ -373,7 +444,7 @@ function LoopSwitch({ checked, onChange }: { checked: boolean; onChange: (checke
   return (
     <div className="flex items-center justify-between">
       <span id="loop-label" className="text-sm text-stone-600 dark:text-stone-300">
-        Loop &amp; auto-count
+        Loop &amp; auto-count (up to {MAX_AUTO_LOOPS})
       </span>
       <button
         type="button"

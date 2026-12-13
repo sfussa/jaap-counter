@@ -86,6 +86,8 @@ type FullPaathProps = {
   duration: number;
   isPlaying: boolean;
   onTogglePlay: () => void;
+  onRewind: () => void;
+  onPreviousLine: () => void;
   canPlay: boolean;
   loopsCompleted: number;
   settings: ReaderSettings;
@@ -106,6 +108,8 @@ function FullPaathView({
   duration,
   isPlaying,
   onTogglePlay,
+  onRewind,
+  onPreviousLine,
   canPlay,
   loopsCompleted,
   settings,
@@ -245,6 +249,7 @@ function FullPaathView({
               Follow along
             </button>
           )}
+          <SeekBackButtons onPreviousLine={onPreviousLine} onRewind={onRewind} timed={timed} disabled={!canPlay} />
           <button
             type="button"
             onClick={onTogglePlay}
@@ -438,6 +443,65 @@ function CloseIcon() {
   return (
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true" className="size-5">
       <path d="M6 6l12 12M18 6L6 18" />
+    </svg>
+  );
+}
+
+/* --- going back ---------------------------------------------------- */
+
+type SeekBackProps = {
+  onPreviousLine: () => void;
+  onRewind: () => void;
+  /** Read-along recording: "previous line"; otherwise it goes back to the start. */
+  timed: boolean;
+  disabled: boolean;
+};
+
+/** Back controls only: going forward would let a pass be skipped. */
+export function SeekBackButtons({ onPreviousLine, onRewind, timed, disabled }: SeekBackProps) {
+  const className =
+    "flex size-9 shrink-0 items-center justify-center rounded-full text-amber-700 transition-colors hover:bg-amber-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400 disabled:cursor-not-allowed disabled:text-stone-300 dark:text-amber-400 dark:hover:bg-amber-900/40 dark:disabled:text-stone-600";
+  return (
+    <div className="flex shrink-0 items-center">
+      <button
+        type="button"
+        onClick={onPreviousLine}
+        disabled={disabled}
+        aria-label={timed ? "Previous line" : "Back to start"}
+        title={timed ? "Previous line" : "Back to start"}
+        className={className}
+      >
+        <PreviousIcon />
+      </button>
+      <button
+        type="button"
+        onClick={onRewind}
+        disabled={disabled}
+        aria-label="Back 10 seconds"
+        title="Back 10 seconds"
+        className={className}
+      >
+        <RewindIcon />
+      </button>
+    </div>
+  );
+}
+
+function PreviousIcon() {
+  return (
+    <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" className="size-5">
+      <rect x="5" y="5" width="2.5" height="14" rx="1" />
+      <path d="M19 6.14v11.72a1 1 0 0 1-1.52.85l-9.4-5.86a1 1 0 0 1 0-1.7l9.4-5.86A1 1 0 0 1 19 6.14Z" />
+    </svg>
+  );
+}
+
+function RewindIcon() {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" className="size-6">
+      <path d="M3 12a9 9 0 1 0 3-6.7" />
+      <path d="M3 3v5h5" />
+      <text x="12" y="15.5" textAnchor="middle" fontSize="8" fontWeight="700" fill="currentColor" stroke="none">10</text>
     </svg>
   );
 }
