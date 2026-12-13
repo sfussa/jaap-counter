@@ -243,6 +243,8 @@ export default function AudioPlayer({ onLoopComplete }: { onLoopComplete: () => 
   const handlePause = () => {
     // `pause` also fires right before `ended`; leave `armed` alone.
     setIsPlaying(false);
+    // The frame loop stops with playback: show exactly where it paused.
+    setCurrentTime(audioRef.current?.currentTime ?? 0);
   };
 
   const handleEnded = () => {
@@ -383,6 +385,7 @@ export default function AudioPlayer({ onLoopComplete }: { onLoopComplete: () => 
         onTogglePlay={togglePlay}
         onRewind={rewind}
         onPreviousLine={previousLine}
+        onSeekBack={seekBackTo}
         canPlay={hasAudio}
         loopsCompleted={loopsCompleted}
         settings={readerSettings}

@@ -242,7 +242,7 @@ function Header({ status, theme, onToggleTheme }: HeaderProps) {
       <div className="absolute right-0 top-0">
         <ThemeSwitch theme={theme} onToggle={onToggleTheme} />
       </div>
-      <p className="text-xs font-semibold uppercase tracking-[0.25em] text-amber-600 dark:text-amber-500">
+      <p className="text-[0.825rem]/[1.1rem] font-semibold uppercase tracking-[0.25em] text-amber-600 dark:text-amber-500">
         BC SSA<span className="normal-case">s</span>
       </p>
       <h1 className="text-2xl font-semibold text-stone-800 dark:text-stone-100">Jaap Counter</h1>

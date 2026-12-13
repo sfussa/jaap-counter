@@ -1,4 +1,4 @@
-import { memo, useEffect, useRef, useState, type KeyboardEvent, type RefObject } from "react";
+import { memo, useCallback, useEffect, useRef, useState, type KeyboardEvent, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { CHAUPAI_SAHIB, type PaathLine } from "../paath/chaupaiSahib.ts";
 import { CHAUPAI_SAHIB_TIMINGS } from "../paath/chaupaiSahibTimings.ts";
@@ -88,6 +88,8 @@ type FullPaathProps = {
   onTogglePlay: () => void;
   onRewind: () => void;
   onPreviousLine: () => void;
+  /** Go back to `time`; never moves forward. */
+  onSeekBack: (time: number) => void;
   canPlay: boolean;
   loopsCompleted: number;
   settings: ReaderSettings;
@@ -110,6 +112,7 @@ function FullPaathView({
   onTogglePlay,
   onRewind,
   onPreviousLine,
+  onSeekBack,
   canPlay,
   loopsCompleted,
   settings,
@@ -123,6 +126,19 @@ function FullPaathView({
   const [settingsOpen, setSettingsOpen] = useState(false);
 
   const active = timed ? activeLineAt(time) : -1;
+  // Lines already reached can be tapped to go back; later ones can't (no skipping ahead).
+  const pastTheEnd = timed && TIMINGS !== null && time >= TIMINGS.end;
+  const jumpableUpTo = pastTheEnd ? LINES.length - 1 : active;
+
+  const jumpTo = useCallback(
+    (index: number) => {
+      const start = TIMINGS?.starts[index];
+      if (start === undefined) return;
+      onSeekBack(start);
+      setFollowing(true);
+    },
+    [onSeekBack],
+  );
 
   // While open: the page behind can't be scrolled, focused or read out.
   useEffect(() => {
@@ -234,7 +250,7 @@ function FullPaathView({
         onKeyDown={onScrollerKeyDown}
         className="relative flex-1 overflow-y-auto overscroll-contain focus:outline-none"
       >
-        <PaathLines active={active} settings={settings} rowRefs={rowRefs} />
+        <PaathLines active={active} jumpableUpTo={jumpableUpTo} onJump={jumpTo} settings={settings} rowRefs={rowRefs} />
       </div>
 
       {/* Transport */}
@@ -286,12 +302,15 @@ function FullPaathView({
 
 type PaathLinesProps = {
   active: number;
+  /** Lines up to this index can be tapped to go back to; -1 for none. */
+  jumpableUpTo: number;
+  onJump: (index: number) => void;
   settings: ReaderSettings;
   rowRefs: RefObject<(HTMLLIElement | null)[]>;
 };
 
 /** Every line of the paath. Memoised: it re-renders when the line changes, not every frame. */
-const PaathLines = memo(function PaathLines({ active, settings, rowRefs }: PaathLinesProps) {
+const PaathLines = memo(function PaathLines({ active, jumpableUpTo, onJump, settings, rowRefs }: PaathLinesProps) {
   return (
     <ol className="mx-auto flex w-full max-w-2xl flex-col gap-1 px-4 pb-[40vh] pt-6">
       {LINES.map((line, i) => (
@@ -299,6 +318,7 @@ const PaathLines = memo(function PaathLines({ active, settings, rowRefs }: Paath
           key={i}
           line={line}
           isActive={i === active}
+          onJump={i <= jumpableUpTo ? () => onJump(i) : undefined}
           settings={settings}
           rowRef={(el) => {
             rowRefs.current[i] = el;
@@ -312,40 +332,59 @@ const PaathLines = memo(function PaathLines({ active, settings, rowRefs }: Paath
 type LineRowProps = {
   line: PaathLine;
   isActive: boolean;
+  /** Set only for lines already reached: tapping one goes back to its start. */
+  onJump?: () => void;
   settings: ReaderSettings;
   rowRef: (el: HTMLLIElement | null) => void;
 };
 
-function LineRow({ line, isActive, settings, rowRef }: LineRowProps) {
-  return (
-    <li
-      ref={rowRef}
-      aria-current={isActive ? "true" : undefined}
-      className={[
-        "rounded-2xl px-4 py-3 transition-colors duration-300",
-        isActive ? "bg-amber-100 dark:bg-amber-900/40" : "",
-      ].join(" ")}
-    >
-      <p
+function LineRow({ line, isActive, onJump, settings, rowRef }: LineRowProps) {
+  const content = (
+    <>
+      <span
         lang="pa"
         className={[
-          "font-gurmukhi leading-relaxed",
+          "block font-gurmukhi leading-relaxed",
           GURMUKHI_SIZE[settings.size],
           isActive ? "font-medium text-amber-950 dark:text-amber-50" : "text-stone-800 dark:text-stone-200",
         ].join(" ")}
       >
         {line.gurmukhi}
-      </p>
+      </span>
       {settings.pronunciation && line.pronunciation && (
-        <p lang="pa" className={`${SUB_SIZE[settings.size]} font-gurmukhi font-medium text-orange-700 dark:text-yellow-300`}>
+        <span lang="pa" className={`block ${SUB_SIZE[settings.size]} font-gurmukhi font-medium text-orange-700 dark:text-yellow-300`}>
           {line.pronunciation}
-        </p>
+        </span>
       )}
       {settings.transliteration && (
-        <p className={`${SUB_SIZE[settings.size]} text-amber-800/80 dark:text-amber-200/70`}>{line.transliteration}</p>
+        <span className={`block ${SUB_SIZE[settings.size]} text-amber-800/80 dark:text-amber-200/70`}>{line.transliteration}</span>
       )}
       {settings.english && line.english && (
-        <p className={`${SUB_SIZE[settings.size]} mt-0.5 text-stone-600 dark:text-stone-300`}>{line.english}</p>
+        <span className={`block ${SUB_SIZE[settings.size]} mt-0.5 text-stone-600 dark:text-stone-300`}>{line.english}</span>
+      )}
+    </>
+  );
+  const box = "block w-full rounded-2xl px-4 py-3 text-left transition-colors duration-300";
+  const activeBg = isActive ? "bg-amber-100 dark:bg-amber-900/40" : "";
+
+  return (
+    <li ref={rowRef} aria-current={isActive ? "true" : undefined}>
+      {onJump ? (
+        <button
+          type="button"
+          onClick={onJump}
+          title="Go back to this line"
+          className={[
+            box,
+            activeBg,
+            "cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400",
+            isActive ? "" : "hover:bg-stone-200/50 dark:hover:bg-stone-800/60",
+          ].join(" ")}
+        >
+          {content}
+        </button>
+      ) : (
+        <div className={[box, activeBg].join(" ")}>{content}</div>
       )}
     </li>
   );
