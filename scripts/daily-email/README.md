@@ -81,6 +81,8 @@ Done. The Sheet now has these tabs:
 | **Dashboard** | Stat tiles (total, last report, last 7 and 30 days, best day, people, active, subscribers), goal progress, and charts: jaaps per day, total over time, share by organization, and average by day of the week. Also tables by organization and the top 10. Rebuilt every morning: don't edit it by hand |
 | **Daily** | One row per morning: total, jaaps since the day before, people |
 | **Snapshots** | Everyone's count each morning (the last 30 days) |
+| **Day totals** | One row per calendar day: jaaps logged that day and how many people logged any. Newest first |
+| **Person days** | One row per person per day they logged jaaps, with their organization. Newest first; filter it by name or school |
 | **Subscribers** | Who's subscribed, how often, and when they last got an email |
 | **Settings** | `Send admin email when no new jaaps`: set it to `no` to skip quiet days |
 
@@ -98,6 +100,13 @@ Done. The Sheet now has these tabs:
   the dashboard. Neither sends email or saves a snapshot, so the daily history and
   the emails' numbers are unaffected. The first time, Google may ask you to approve
   the script again.
+- **Day totals and Person days** come from the per-day history the website keeps
+  in Firebase (`/history`), so they're exact calendar days (each person's own date)
+  rather than morning-to-morning. They start from the day that history was added
+  to the site; earlier jaaps and admin edits to someone's count aren't in them.
+  Both tabs are rewritten from Firebase on every refresh (hourly, each morning and
+  **Refresh everything**), so don't edit them by hand, and **Delete old data…**
+  doesn't touch them. To get them after updating `Code.gs`, run **Refresh everything**.
 - **"Last 7 days" and the daily charts** need a few mornings of reports before they
   fill in. Between reports they also include the jaaps done since the last one
   (the "Now" bar in "Jaaps per day").

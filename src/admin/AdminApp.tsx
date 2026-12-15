@@ -18,7 +18,10 @@ import {
   deleteUser,
   subscribe,
   toEmailKey,
+  todayKey,
   type Admins,
+  type DayCounts,
+  type History,
   type SubscriptionRecord,
   type Users,
 } from "../firebase.ts";
@@ -397,6 +400,118 @@ function timeAgo(ms: number, now: number): string {
   return new Date(ms).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
 }
 
+/** "Mon, Dec 14" for a "YYYY-MM-DD" history key. */
+function dayLabel(day: string): string {
+  const [y, m, d] = day.split("-").map(Number);
+  return new Date(y, m - 1, d).toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric" });
+}
+
+/** The last `n` days as history keys, newest first. */
+function lastDays(n: number): string[] {
+  const out: string[] = [];
+  const d = new Date();
+  for (let i = 0; i < n; i++) {
+    out.push(todayKey(d));
+    d.setDate(d.getDate() - 1);
+  }
+  return out;
+}
+
+const HISTORY_DAYS = 14;
+
+/** Jaaps and active people per day, for the last two weeks. */
+function DailyHistoryCard({ history }: { history: History | null | undefined }) {
+  const totals = new Map<string, { jaaps: number; people: number }>();
+  let firstDay = "";
+  for (const days of Object.values(history ?? {})) {
+    for (const [day, n] of Object.entries(days ?? {})) {
+      if (typeof n !== "number") continue;
+      const t = totals.get(day) ?? { jaaps: 0, people: 0 };
+      t.jaaps += n;
+      if (n > 0) t.people += 1;
+      totals.set(day, t);
+      if (!firstDay || day < firstDay) firstDay = day;
+    }
+  }
+  const rows = lastDays(HISTORY_DAYS).map((day) => ({ day, ...(totals.get(day) ?? { jaaps: 0, people: 0 }) }));
+  const peak = Math.max(1, ...rows.map((r) => r.jaaps));
+
+  return (
+    <Card
+      title="Daily history"
+      footer={
+        firstDay
+          ? `Recorded from ${dayLabel(firstDay)}, by each person's own date. Jaaps from before then, and admin edits to counts, aren't in it.`
+          : "Each day's jaaps will show here once people start logging them."
+      }
+    >
+      {history === undefined ? (
+        <p className="text-sm text-stone-500 dark:text-stone-400">Loading…</p>
+      ) : (
+        <table className="w-full text-sm">
+          <thead className="text-left text-xs text-stone-500 dark:text-stone-400">
+            <tr>
+              <th scope="col" className="w-28 py-1.5 font-medium">Day</th>
+              <th scope="col" className="py-1.5 font-medium">
+                <span className="sr-only">Bar</span>
+              </th>
+              <th scope="col" className="w-16 py-1.5 text-right font-medium">Jaaps</th>
+              <th scope="col" className="w-16 py-1.5 text-right font-medium">People</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-stone-100 dark:divide-stone-800">
+            {rows.map((r) => (
+              <tr key={r.day}>
+                <td className="py-1.5 text-stone-700 dark:text-stone-200">{dayLabel(r.day)}</td>
+                <td className="py-1.5 pr-3">
+                  <div className="h-2 rounded-full bg-amber-100 dark:bg-stone-800">
+                    <div className="h-full rounded-full bg-amber-500" style={{ width: `${(r.jaaps / peak) * 100}%` }} />
+                  </div>
+                </td>
+                <td className="py-1.5 text-right font-medium tabular-nums text-stone-800 dark:text-stone-100">{fmt(r.jaaps)}</td>
+                <td className="py-1.5 text-right tabular-nums text-stone-500 dark:text-stone-400">{fmt(r.people)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+    </Card>
+  );
+}
+
+/** Inline panel under a leaderboard row: one person's jaaps per day, newest first. */
+function PersonHistory({ person, days, onClose }: { person: RankedUser; days: DayCounts | null | undefined; onClose: () => void }) {
+  const rows = Object.entries(days ?? {})
+    .filter((e): e is [string, number] => typeof e[1] === "number")
+    .sort((a, b) => b[0].localeCompare(a[0]));
+  const logged = rows.reduce((sum, [, n]) => sum + n, 0);
+  return (
+    <div
+      onKeyDown={(e) => e.key === "Escape" && onClose()}
+      className="flex flex-col gap-2 rounded-xl bg-amber-50 p-3 dark:bg-stone-800"
+    >
+      <p className="text-xs font-medium text-stone-600 dark:text-stone-300">
+        {person.name}: {fmt(logged)} of {fmt(person.count)} jaaps have a recorded day
+      </p>
+      {rows.length === 0 ? (
+        <p className="text-sm text-stone-500 dark:text-stone-400">No daily history yet.</p>
+      ) : (
+        <ul className="max-h-60 divide-y divide-amber-100 overflow-y-auto text-sm dark:divide-stone-700">
+          {rows.map(([day, n]) => (
+            <li key={day} className="flex justify-between py-1">
+              <span className="text-stone-700 dark:text-stone-200">{dayLabel(day)}</span>
+              <span className="font-medium tabular-nums text-stone-800 dark:text-stone-100">{fmt(n)}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+      <button type="button" onClick={onClose} className="self-end text-sm font-medium text-stone-500 hover:underline dark:text-stone-400">
+        Close
+      </button>
+    </div>
+  );
+}
+
 const ALL_ORGS = "__all__";
 const NO_ORG = "Not set";
 
@@ -507,6 +622,8 @@ interface MergeFormProps {
   person: RankedUser;
   everyone: RankedUser[];
   subscriptions: Record<string, SubscriptionRecord> | null | undefined;
+  /** This person's daily history, moved across with their jaaps. */
+  days: DayCounts | null | undefined;
   onClose: () => void;
   onSaved: (text: string) => void;
 }
@@ -516,7 +633,7 @@ interface MergeFormProps {
  * (for duplicates like "Harsh" and "Harsh Singh"). The other person keeps
  * their name and organization and gains this person's jaaps.
  */
-function MergeForm({ person, everyone, subscriptions, onClose, onSaved }: MergeFormProps) {
+function MergeForm({ person, everyone, subscriptions, days, onClose, onSaved }: MergeFormProps) {
   const [intoKey, setIntoKey] = useState("");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
@@ -534,7 +651,7 @@ function MergeForm({ person, everyone, subscriptions, onClose, onSaved }: MergeF
     setSaving(true);
     setError("");
     try {
-      await mergeUsers(person.key, into.key, person.count, linkedSubs);
+      await mergeUsers(person.key, into.key, person.count, linkedSubs, days);
       onSaved(`Merged ${person.name} into ${into.name}: ${fmt(into.count)} → ${fmt(into.count + person.count)}.`);
     } catch (err) {
       setError(errorText(err));
@@ -689,15 +806,16 @@ function DeleteForm({ person, subscriptions, onClose, onSaved }: DeleteFormProps
 /** Everyone, ranked, with search and an organization filter. */
 interface LeaderboardCardProps {
   users: Users | null | undefined;
+  history: History | null | undefined;
   subscriptions: Record<string, SubscriptionRecord> | null | undefined;
   org: string;
   onOrgChange: (org: string) => void;
   cardRef: RefObject<HTMLDivElement | null>;
 }
 
-type RowAction = { key: string; mode: "edit" | "merge" | "delete" };
+type RowAction = { key: string; mode: "edit" | "history" | "merge" | "delete" };
 
-function LeaderboardCard({ users, subscriptions, org, onOrgChange, cardRef }: LeaderboardCardProps) {
+function LeaderboardCard({ users, history, subscriptions, org, onOrgChange, cardRef }: LeaderboardCardProps) {
   const [query, setQuery] = useState("");
   const [now] = useState(() => Date.now());
   const [action, setAction] = useState<RowAction | null>(null);
@@ -813,6 +931,15 @@ function LeaderboardCard({ users, subscriptions, org, onOrgChange, cardRef }: Le
                     </button>
                     <button
                       type="button"
+                      onClick={() => toggle(p.key, "history")}
+                      aria-expanded={action?.key === p.key && action.mode === "history"}
+                      aria-label={`${p.name}'s daily history`}
+                      className="text-xs font-medium text-amber-700 hover:underline dark:text-amber-400"
+                    >
+                      History
+                    </button>
+                    <button
+                      type="button"
                       onClick={() => toggle(p.key, "merge")}
                       aria-expanded={action?.key === p.key && action.mode === "merge"}
                       aria-label={`Merge ${p.name} into someone else`}
@@ -837,6 +964,8 @@ function LeaderboardCard({ users, subscriptions, org, onOrgChange, cardRef }: Le
                   <td colSpan={5} className="pb-3">
                     {action.mode === "edit" ? (
                       <EditCountForm person={p} onClose={() => setAction(null)} onSaved={done} />
+                    ) : action.mode === "history" ? (
+                      <PersonHistory person={p} days={history?.[p.key]} onClose={() => setAction(null)} />
                     ) : action.mode === "delete" ? (
                       <DeleteForm person={p} subscriptions={subscriptions} onClose={() => setAction(null)} onSaved={done} />
                     ) : (
@@ -844,6 +973,7 @@ function LeaderboardCard({ users, subscriptions, org, onOrgChange, cardRef }: Le
                         person={p}
                         everyone={ranked}
                         subscriptions={subscriptions}
+                        days={history?.[p.key]}
                         onClose={() => setAction(null)}
                         onSaved={done}
                       />
@@ -1082,6 +1212,7 @@ function Dashboard({ user }: { user: User }) {
   const users = useLive<Users>(PATHS.users, isAdmin);
   const goal = useLive<number>(PATHS.goal, isAdmin);
   const subscriptions = useLive<Record<string, SubscriptionRecord>>(PATHS.subscriptions, isAdmin);
+  const history = useLive<History>(PATHS.history, isAdmin);
   const [orgFilter, setOrgFilter] = useState(ALL_ORGS);
   const leaderboardRef = useRef<HTMLDivElement>(null);
   const pickOrg = (org: string) => {
@@ -1130,8 +1261,9 @@ function Dashboard({ user }: { user: User }) {
       <Overview total={total.value} users={users.value} subscriptions={subscriptions.value} />
       <TotalCard total={total.value} users={users.value} />
       <GoalCard goal={goal.value || null} total={total.value} />
+      <DailyHistoryCard history={history.error ? null : history.value} />
       <OrgLeaderboardCard users={users.value} selected={orgFilter} onSelect={pickOrg} />
-      <LeaderboardCard users={users.value} subscriptions={subscriptions.value} org={orgFilter} onOrgChange={setOrgFilter} cardRef={leaderboardRef} />
+      <LeaderboardCard users={users.value} history={history.value} subscriptions={subscriptions.value} org={orgFilter} onOrgChange={setOrgFilter} cardRef={leaderboardRef} />
       <AdminsCard admins={admins.value} myEmail={user.email} />
     </div>
   );

@@ -14,8 +14,10 @@ import {
   cleanName,
   db,
   isUsableNameKey,
+  removeJaapsFromDb,
   subscribe,
   toNameKey,
+  todayKey,
   type Users,
 } from "./firebase.ts";
 
@@ -151,6 +153,28 @@ function useLiveData() {
   }, []);
 
   return { globalCount, goal, users, usersLoaded, connected, error };
+}
+
+/** This device's date as a /history key, kept current past midnight. */
+function useToday(): string {
+  const [today, setToday] = useState(todayKey);
+  useEffect(() => {
+    const t = setInterval(() => setToday(todayKey()), 60_000);
+    return () => clearInterval(t);
+  }, []);
+  return today;
+}
+
+/** Jaaps this person has logged today (live), or null while loading or offline. */
+function useTodayCount(nameKey: string, today: string): number | null {
+  const path = `${PATHS.history}/${nameKey}/${today}`;
+  // Tagged with its path, so a name or day change reads as "loading" until the new value arrives.
+  const [state, setState] = useState<{ path: string; count: number } | null>(null);
+  useEffect(() => {
+    if (!db || !nameKey) return;
+    return subscribe<number>(path, (v) => setState({ path, count: Number(v) || 0 }));
+  }, [nameKey, path]);
+  return state?.path === path ? state.count : null;
 }
 
 /**
@@ -640,6 +664,127 @@ function BulkAdd({ onAdd }: { onAdd: (amount: number) => void }) {
   );
 }
 
+/**
+ * Take back jaaps entered by mistake. Only today's can be removed (the
+ * database rules enforce this too), so a slip can be fixed but past days stay.
+ */
+function RemoveJaaps({ todayCount, onRemove }: { todayCount: number | null; onRemove: (amount: number) => Promise<void> }) {
+  const [open, setOpen] = useState(false);
+  const [value, setValue] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
+  const timerRef = useRef<ReturnType<typeof setTimeout>>(undefined);
+
+  useEffect(() => () => clearTimeout(timerRef.current), []);
+
+  const flash = (ok: boolean, text: string) => {
+    clearTimeout(timerRef.current);
+    setMessage({ ok, text });
+    timerRef.current = setTimeout(() => setMessage(null), 4000);
+  };
+
+  const max = Math.min(todayCount ?? 0, MAX_JAAPS_PER_WRITE);
+  const close = () => {
+    setOpen(false);
+    setValue("");
+  };
+
+  const submit = async (e: FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    const amount = Number(value);
+    if (!Number.isInteger(amount) || amount < 1 || amount > max) {
+      flash(false, max ? `Enter a whole number from 1 to ${max.toLocaleString()}.` : "Nothing logged today to remove.");
+      return;
+    }
+    const plural = amount === 1 ? "" : "s";
+    if (!window.confirm(`Remove ${amount.toLocaleString()} jaap${plural} from your count?`)) return;
+    setSaving(true);
+    try {
+      await onRemove(amount);
+      close();
+      flash(true, `Removed ${amount.toLocaleString()} jaap${plural}.`);
+    } catch (err) {
+      flash(false, `Couldn't remove them: ${errorMessage(err) || "unknown error"}`);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  if (!open) {
+    return (
+      <div className="-mt-6 flex flex-col items-center gap-1">
+        <button
+          type="button"
+          onClick={() => setOpen(true)}
+          className="text-xs font-medium text-stone-500 underline-offset-2 hover:text-amber-700 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400 dark:text-stone-400 dark:hover:text-amber-400"
+        >
+          Entered the wrong number? Remove jaaps
+        </button>
+        {message && (
+          <p aria-live="polite" className={`text-sm ${message.ok ? "text-emerald-700 dark:text-emerald-400" : "text-red-700 dark:text-red-400"}`}>
+            {message.text}
+          </p>
+        )}
+      </div>
+    );
+  }
+
+  return (
+    <form
+      onSubmit={submit}
+      onKeyDown={(e) => e.key === "Escape" && close()}
+      className="-mt-6 flex flex-col gap-2 rounded-2xl border border-stone-200 p-4 dark:border-stone-700"
+    >
+      <label htmlFor="remove-jaaps" className="text-sm font-medium text-stone-600 dark:text-stone-300">
+        Remove jaaps
+      </label>
+      <p className="text-xs text-stone-500 dark:text-stone-400">
+        {todayCount === null
+          ? "Checking what you've logged today…"
+          : `You've logged ${todayCount.toLocaleString()} today. Only today's jaaps can be removed.`}
+      </p>
+      <div className="flex gap-2">
+        <input
+          id="remove-jaaps"
+          type="number"
+          inputMode="numeric"
+          min={1}
+          max={max || undefined}
+          step={1}
+          value={value}
+          onChange={(e) => setValue(e.target.value)}
+          placeholder={max ? `1 – ${max.toLocaleString()}` : "0"}
+          disabled={!max}
+          autoFocus
+          className="min-w-0 flex-1 rounded-full border border-stone-300 bg-white px-4 py-2 tabular-nums text-stone-800 placeholder:text-stone-400 focus:border-amber-500 focus:outline-none focus:ring-2 focus:ring-amber-400/40 disabled:opacity-50 dark:border-stone-600 dark:bg-stone-800 dark:text-stone-100 dark:placeholder:text-stone-500"
+        />
+        <button
+          type="submit"
+          disabled={value === "" || saving || !max}
+          className="shrink-0 rounded-full bg-red-700 px-5 py-2 text-sm font-semibold text-white transition-colors hover:bg-red-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-400 focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:bg-stone-300 dark:focus-visible:ring-offset-stone-900 dark:disabled:bg-stone-700"
+        >
+          {saving ? "Removing…" : "Remove"}
+        </button>
+      </div>
+      <div className="flex items-center justify-between gap-2">
+        <p
+          aria-live="polite"
+          className={`min-h-5 text-sm ${message?.ok ? "text-emerald-700 dark:text-emerald-400" : "text-red-700 dark:text-red-400"}`}
+        >
+          {message?.text}
+        </p>
+        <button
+          type="button"
+          onClick={close}
+          className="shrink-0 text-sm font-medium text-stone-500 hover:underline dark:text-stone-400"
+        >
+          Cancel
+        </button>
+      </div>
+    </form>
+  );
+}
+
 const INSTAGRAM_URL = "https://www.instagram.com/sfussa";
 const CONTACT_EMAIL = "ssasfu13@gmail.com";
 const CONTACT_MAILTO = `mailto:${CONTACT_EMAIL}`;
@@ -747,6 +892,15 @@ export default function App() {
   const handleBulkAdd = useCallback((amount: number) => addJaap(JAAP_SOURCE.bulk, amount), [addJaap]);
   const handleLoopComplete = useCallback(() => addJaap(JAAP_SOURCE.audio), [addJaap]);
 
+  const today = useToday();
+  const todayCount = useTodayCount(nameKey ?? "", today);
+  const handleRemove = useCallback(async (amount: number) => {
+    const key = identityRef.current.nameKey;
+    if (!key) return;
+    await removeJaapsFromDb(key, amount);
+    setSessionCount((c) => Math.max(0, c - amount));
+  }, []);
+
   useSpacebar(handleManualTap, !promptOpen);
 
   const handleNameSubmit = async ({ firstName, lastName, affiliation: group }: NameInput) => {
@@ -788,6 +942,7 @@ export default function App() {
           <Hint />
           <SessionCount value={sessionCount} />
           <BulkAdd onAdd={handleBulkAdd} />
+          {db && hasName && <RemoveJaaps todayCount={todayCount} onRemove={handleRemove} />}
         </div>
 
         <AudioPlayer onLoopComplete={handleLoopComplete} />

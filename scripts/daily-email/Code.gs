@@ -10,7 +10,9 @@
  *      weekly) a shorter personal overview.
  *
  * It also formats the tabs and rebuilds the Dashboard tab (stats and charts),
- * and refreshes the Dashboard's live numbers every hour.
+ * and refreshes the Dashboard's live numbers every hour. Each refresh also
+ * rewrites the Day totals and Person days tabs from the per-day history the
+ * website records in Firebase (/history).
  *
  * Run `setup` once. Deploy it as a web app so the unsubscribe links work.
  * `sendTestEmail` previews both emails to you without saving anything.
@@ -36,11 +38,21 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 // daily run's small timing drift never skips a send.
 const DUE_SLACK_MS = 3 * 60 * 60 * 1000;
 
-const SHEETS = { dashboard: "Dashboard", settings: "Settings", daily: "Daily", snapshots: "Snapshots", subscribers: "Subscribers" };
+const SHEETS = {
+  dashboard: "Dashboard",
+  settings: "Settings",
+  daily: "Daily",
+  snapshots: "Snapshots",
+  subscribers: "Subscribers",
+  dayTotals: "Day totals",
+  personDays: "Person days",
+};
 const DAILY_HEADERS = ["Report time", "Total jaaps", "Jaaps since last report", "Active people", "New people", "Total people"];
 const SNAPSHOT_HEADERS = ["Report time", "Name key", "Name", "Organization", "Count"];
 const SUBSCRIBER_HEADERS = ["Subscription id", "Email", "Frequency", "Name key", "Subscribed", "Last sent"];
 const SETTINGS_HEADERS = ["Setting", "Value", "Notes"];
+const DAY_TOTALS_HEADERS = ["Day", "Jaaps", "People"];
+const PERSON_DAYS_HEADERS = ["Day", "Name key", "Name", "Organization", "Jaaps"];
 
 /* ------------------------------------------------------------------ */
 /* Entry points (run these from the Apps Script editor)               */
@@ -226,7 +238,9 @@ function refreshDashboard() {
  * Firebase. Leaves the other tabs alone; the history is saved each morning.
  */
 function refreshDashboardHourly() {
-  buildDashboard_(fetchLiveOrNull_());
+  const live = fetchLiveOrNull_();
+  if (live) writeDayHistory_(live);
+  buildDashboard_(live);
 }
 
 /** Called by the daily timer. */
@@ -581,8 +595,10 @@ const WEEKDAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 
 /** Formats the tabs and rebuilds the Dashboard. `live`: Firebase data if already read. */
 function refreshDashboard_(live) {
+  const data = live === undefined ? fetchLiveOrNull_() : live;
+  if (data) writeDayHistory_(data);
   formatSheets_();
-  buildDashboard_(live === undefined ? fetchLiveOrNull_() : live);
+  buildDashboard_(data);
 }
 
 /** Live Firebase data, or null (the Dashboard then shows the last report's numbers). */
@@ -595,6 +611,61 @@ function fetchLiveOrNull_() {
   }
 }
 
+/* --- Per-day history (from Firebase /history) --------------------- */
+
+const DAY_FORMAT = "ddd, mmm d, yyyy";
+
+/**
+ * Rewrites the Day totals and Person days tabs from Firebase /history
+ * ({ nameKey: { "YYYY-MM-DD": jaaps } }, each day by the person's own date).
+ * Firebase is the record, so both tabs are rebuilt in full each time, newest
+ * day first. A problem here is logged and leaves the tabs as they were.
+ */
+function writeDayHistory_(live) {
+  let history;
+  try {
+    history = firebaseRequest_("history") || {};
+  } catch (e) {
+    Logger.log(`Day history not updated: ${e.message}`);
+    return;
+  }
+  const people = new Map(live.users.map((u) => [u.key, u]));
+  const personRows = [];
+  const totals = new Map(); // day → { jaaps, people }
+  for (const key of Object.keys(history)) {
+    const days = history[key] || {};
+    const person = people.get(key);
+    for (const day of Object.keys(days)) {
+      const n = Number(days[day]);
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(day) || !Number.isFinite(n)) continue;
+      const t = totals.get(day) || { jaaps: 0, people: 0 };
+      t.jaaps += n;
+      if (n > 0) t.people += 1;
+      totals.set(day, t);
+      if (n > 0) personRows.push([day, key, person ? person.name : key, person ? person.organization : "", n]);
+    }
+  }
+  personRows.sort((a, b) => b[0].localeCompare(a[0]) || b[4] - a[4] || a[2].localeCompare(b[2]));
+  const totalRows = [...totals.keys()].sort().reverse().map((day) => [day, totals.get(day).jaaps, totals.get(day).people]);
+
+  const ss = SpreadsheetApp.getActive();
+  replaceRows_(ensureSheet_(ss, SHEETS.dayTotals, DAY_TOTALS_HEADERS), DAY_TOTALS_HEADERS.length, totalRows.map(dayRow_));
+  replaceRows_(ensureSheet_(ss, SHEETS.personDays, PERSON_DAYS_HEADERS), PERSON_DAYS_HEADERS.length, personRows.map(dayRow_));
+}
+
+/** A row with its "YYYY-MM-DD" first cell as a real date, so the Sheet can sort and filter it. */
+function dayRow_(row) {
+  const [y, m, d] = row[0].split("-").map(Number);
+  return [new Date(y, m - 1, d), ...row.slice(1)];
+}
+
+/** Replaces everything under the header row with `rows`. */
+function replaceRows_(sheet, width, rows) {
+  const last = sheet.getLastRow();
+  if (last > 1) sheet.getRange(2, 1, last - 1, width).clearContent();
+  if (rows.length) sheet.getRange(2, 1, rows.length, width).setValues(rows);
+}
+
 /* --- Data tabs ---------------------------------------------------- */
 
 function sheetStyles_() {
@@ -602,6 +673,8 @@ function sheetStyles_() {
   return [
     { name: SHEETS.daily, headers: DAILY_HEADERS, widths: [170, 110, 180, 110, 100, 110], formats: [DATE_TIME_FORMAT, n, n, n, n, n], tab: C.accent },
     { name: SHEETS.snapshots, headers: SNAPSHOT_HEADERS, widths: [170, 170, 190, 150, 90], formats: [DATE_TIME_FORMAT, "@", "@", "@", n], tab: "#a8a29e", orgColumn: 4 },
+    { name: SHEETS.dayTotals, headers: DAY_TOTALS_HEADERS, widths: [150, 110, 100], formats: [DAY_FORMAT, n, n], tab: C.accent },
+    { name: SHEETS.personDays, headers: PERSON_DAYS_HEADERS, widths: [150, 170, 190, 150, 90], formats: [DAY_FORMAT, "@", "@", "@", n], tab: "#a8a29e", orgColumn: 4 },
     { name: SHEETS.subscribers, headers: SUBSCRIBER_HEADERS, widths: [230, 250, 120, 170, 170, 170], formats: ["@", "@", "@", "@", DATE_TIME_FORMAT, DATE_TIME_FORMAT], tab: "#0f766e" },
     { name: SHEETS.settings, headers: SETTINGS_HEADERS, widths: [300, 90, 460], formats: ["@", "@", "@"], tab: "#78716c", wrap: true },
   ];

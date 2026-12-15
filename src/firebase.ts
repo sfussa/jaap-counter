@@ -57,6 +57,7 @@ export const PATHS = {
   goal: "settings/goal",
   admins: "admins",
   subscriptions: "subscriptions",
+  history: "history",
 } as const;
 
 /* ------------------------------------------------------------------ */
@@ -73,6 +74,12 @@ export interface UserRecord {
 
 /** The whole /users snapshot. */
 export type Users = Record<string, UserRecord | null>;
+
+/** /history/{nameKey}: day ("YYYY-MM-DD", the person's local date) → jaaps logged that day. */
+export type DayCounts = Record<string, number>;
+
+/** The whole /history snapshot (admins only). */
+export type History = Record<string, DayCounts | null>;
 
 /** A record under /subscriptions/{id}. */
 export interface SubscriptionRecord {
@@ -158,20 +165,48 @@ export async function claimUser(nameKey: string, displayName: string, affiliatio
 /** Most jaaps one write may add (10 malas). Must match database.rules.json. */
 export const MAX_JAAPS_PER_WRITE = 1080;
 
+/** Today's date on this device as "YYYY-MM-DD": the key for /history. */
+export function todayKey(date = new Date()): string {
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+}
+
 /**
  * Add `amount` jaaps (default 1) as one atomic multi-path write. `increment()`
  * is applied on the server, so simultaneous writes from many users all land.
+ * Also adds them to today's line of the person's daily history.
  */
 export function addJaapToDb(nameKey: string, displayName: string, affiliation: string, amount = 1): Promise<void> {
   const userPath = `${PATHS.users}/${nameKey}`;
+  const day = todayKey();
   return update(ref(requireDb()), {
     [PATHS.globalCount]: increment(amount),
-    // Lets the rules check this user's count rose by the same amount.
+    // Let the rules check this user's count and today's history moved by the same amount.
     lastJaapBy: nameKey,
+    lastJaapDay: day,
     [`${userPath}/count`]: increment(amount),
     [`${userPath}/name`]: displayName,
     [`${userPath}/affiliation`]: affiliation,
     [`${userPath}/updatedAt`]: serverTimestamp(),
+    [`${PATHS.history}/${nameKey}/${day}`]: increment(amount),
+  });
+}
+
+/**
+ * Take back `amount` jaaps a person logged today (a wrong number typed in).
+ * The rules only allow it out of today's history, so it can't go below what
+ * they logged today, and the total and their count go down by the same amount.
+ */
+export function removeJaapsFromDb(nameKey: string, amount: number): Promise<void> {
+  const userPath = `${PATHS.users}/${nameKey}`;
+  const day = todayKey();
+  return update(ref(requireDb()), {
+    [PATHS.globalCount]: increment(-amount),
+    lastJaapBy: nameKey,
+    lastJaapDay: day,
+    [`${userPath}/count`]: increment(-amount),
+    [`${userPath}/updatedAt`]: serverTimestamp(),
+    [`${PATHS.history}/${nameKey}/${day}`]: increment(-amount),
   });
 }
 
@@ -218,8 +253,8 @@ export function setUserCount(nameKey: string, count: number, adjustTotalBy: numb
 
 /**
  * Merge one person into another, as one atomic write. Admins only (rules).
- * `from`'s jaaps are added to `into` (the Universal count is unchanged, since
- * those jaaps were already in it), `from` is removed, and any email
+ * `from`'s jaaps and daily history are added to `into` (the Universal count is
+ * unchanged, since those jaaps were already in it), `from` is removed, and any email
  * subscriptions linked to `from` are re-pointed to `into`.
  */
 export function mergeUsers(
@@ -227,11 +262,17 @@ export function mergeUsers(
   intoKey: string,
   fromCount: number,
   subscriptionIds: string[],
+  fromDays: DayCounts | null | undefined,
 ): Promise<void> {
   const changes: Record<string, unknown> = {
     [`${PATHS.users}/${intoKey}/count`]: increment(fromCount),
     [`${PATHS.users}/${fromKey}`]: null,
+    [`${PATHS.history}/${fromKey}`]: null,
   };
+  // Their daily history moves across too.
+  for (const [day, n] of Object.entries(fromDays ?? {})) {
+    if (typeof n === "number" && n > 0) changes[`${PATHS.history}/${intoKey}/${day}`] = increment(n);
+  }
   for (const id of subscriptionIds) changes[`${PATHS.subscriptions}/${id}/nameKey`] = intoKey;
   return update(ref(requireDb()), changes);
 }
@@ -239,10 +280,14 @@ export function mergeUsers(
 /**
  * Remove a person, as one atomic write. Admins only (rules).
  * `removeFromTotal`: also take their jaaps off the Universal count, or 0 to
- * leave it. Email subscriptions linked to them are kept but unlinked.
+ * leave it. Their daily history goes too. Email subscriptions linked to them
+ * are kept but unlinked.
  */
 export function deleteUser(nameKey: string, removeFromTotal: number, subscriptionIds: string[]): Promise<void> {
-  const changes: Record<string, unknown> = { [`${PATHS.users}/${nameKey}`]: null };
+  const changes: Record<string, unknown> = {
+    [`${PATHS.users}/${nameKey}`]: null,
+    [`${PATHS.history}/${nameKey}`]: null,
+  };
   if (removeFromTotal !== 0) changes[PATHS.globalCount] = increment(-removeFromTotal);
   for (const id of subscriptionIds) changes[`${PATHS.subscriptions}/${id}/nameKey`] = null;
   return update(ref(requireDb()), changes);
